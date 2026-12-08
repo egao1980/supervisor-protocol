@@ -147,25 +147,6 @@ records without octets."))
 (defun %obuf-octets (b)
   (subseq (%obuf-vec b) 0 (%obuf-fill b)))
 
-;;; ------------------------------------------------------------------
-;;; CRC-32 (IEEE 802.3, reflected, as zlib.crc32)
-
-(defparameter +crc32-table+
-    (let ((table (make-array 256 :element-type '(unsigned-byte 32))))
-      (dotimes (n 256 table)
-        (let ((c n))
-          (dotimes (k 8)
-            (setf c (if (logbitp 0 c) (logxor #xEDB88320 (ash c -1)) (ash c -1))))
-          (setf (aref table n) c)))))
-
-(defun %crc32 (v start end)
-  (declare (type %octets v) (type fixnum start end) (optimize speed (safety 0)))
-  (let ((c #xFFFFFFFF) (table +crc32-table+))
-    (declare (type (unsigned-byte 32) c) (type (simple-array (unsigned-byte 32) (256)) table))
-    (loop for i of-type fixnum from start below end
-          do (setf c (logxor (aref table (logand #xFF (logxor c (aref v i)))) (ash c -8))))
-    (logxor c #xFFFFFFFF)))
-
 (defparameter +hex-digits+ "0123456789abcdef")
 
 ;;; ------------------------------------------------------------------
@@ -261,7 +242,7 @@ when the keyword package is current), so the line reads back the same way."
     (%obuf-byte b (if cont-p 43 46))
     (%obuf-byte b 32)
     (if text-p (%obuf-escaped b v start end) (%obuf-base64 b v start end))
-    (let ((crc (%crc32 (%obuf-vec b) line-start (%obuf-fill b))))
+    (let ((crc (compression-protocol:crc32 (%obuf-vec b) :start line-start :end (%obuf-fill b))))
       (%obuf-byte b 32)
       (loop for k from 28 downto 0 by 4
             do (%obuf-byte b (char-code (schar +hex-digits+ (ldb (byte 4 k) crc))))))
@@ -378,7 +359,7 @@ mismatch). Second value: the index after the line's LF (or NIL)."
             (loop for i from (1+ crc-sp) below lf
                   for h = (%hex-value (aref v i))
                   do (if h (setf crc (+ (* crc 16) h)) (fail)))
-            (unless (= crc (%crc32 v s crc-sp)) (fail)))
+            (unless (= crc (compression-protocol:crc32 v :start s :end crc-sp)) (fail)))
           (multiple-value-bind (line p) (%parse-decimal v s crc-sp)
             (unless line (fail))
             (multiple-value-bind (wall p) (%parse-decimal v p crc-sp)

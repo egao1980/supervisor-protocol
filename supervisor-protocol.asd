@@ -1,5 +1,5 @@
 (defsystem "supervisor-protocol"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "Process supervisor for the cl-stack harness: units, scopes, caps, restarts, events, orphan sweep, rotated capped unit logs, manual restart and stdin close, confined units through compute-protocol, channel units (stdin and stdout to the caller, stderr to the log)"
   :author "egao1980"
   :license "MIT"
@@ -8,6 +8,7 @@
                (:version "compute-protocol" "0.3.0")
                (:version "cl-stack-pathlib" "0.9.0")
                (:version "encoding-protocol" "0.2.0")
+               (:version "compression-protocol" "0.9.0")
                "trivial-gray-streams"
                "bordeaux-threads"
                "uiop")
@@ -30,13 +31,14 @@
   :in-order-to ((test-op (test-op "supervisor-protocol/tests"))))
 
 (defsystem "supervisor-protocol/search"
-  :version "0.5.0"
+  :version "0.5.1"
   :description "H8c: incremental BM25 index and structured hits (errors, warnings, stack traces, test failures, exits) over supervisor unit logs"
   :author "egao1980"
   :license "MIT"
   :depends-on ((:version "supervisor-protocol" "0.5.0")
                (:version "cl-stack-pathlib" "0.9.0")
                (:version "encoding-protocol" "0.2.0")
+               (:version "compression-protocol" "0.9.0")
                "bordeaux-threads"
                "uiop")
   :serial t

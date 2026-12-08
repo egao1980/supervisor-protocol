@@ -64,17 +64,11 @@
              (plist (if (unit-confinement unit)
                         (append plist (%unit-file-confinement unit))
                         plist))
-             (temp (make-pathname :type "tmp" :defaults path)))
-        (ensure-directories-exist path)
-        (with-open-file (s temp :direction :output :if-exists :supersede
-                                :if-does-not-exist :create :external-format :utf-8)
-          (with-standard-io-syntax
-            (let ((*package* (find-package :keyword)))
-              (prin1 plist s)
-              (terpri s))))
-        (when (and (uiop:os-windows-p) (probe-file path))
-          (delete-file path))
-        (rename-file temp path)
+             (text (with-standard-io-syntax
+                     (let ((*package* (find-package :keyword)))
+                       (format nil "~s~%" plist)))))
+        (pathlib:fs-write-atomic pathlib:*filesystem* path
+                                 (encoding-protocol:encode text :encoding :utf-8))
         (setf (slot-value unit 'file-path) path)
         path))))
 

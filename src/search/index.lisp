@@ -472,7 +472,7 @@ records (into PENDING). Updates SIZE / OFFSET."
     (let* ((body (coerce buf '(simple-array (unsigned-byte 8) (*))))
            (out (make-array (+ 4 (length body)) :element-type '(unsigned-byte 8))))
       (replace out body)
-      (let ((crc (sp::%crc32 body 0 (length body))))
+      (let ((crc (compression-protocol:crc32 body)))
         (dotimes (k 4) (setf (aref out (+ (length body) k)) (ldb (byte 8 (* 8 k)) crc))))
       out)))
 
@@ -488,7 +488,7 @@ valid .six of SEG as it is now."
                    (= (%get-uint v 8 4) +tokenizer-version+)
                    (= (%get-uint v 12 8) (%is-number seg))
                    (= (%get-uint v 20 8) (%is-size seg))
-                   (= (%get-uint v (- n 4) 4) (sp::%crc32 v 0 (- n 4))))
+                   (= (%get-uint v (- n 4) 4) (compression-protocol:crc32 v :end (- n 4))))
           (let ((pos 28) (out '()) (records (%is-pending seg)) (end (- n 4)))
             (flet ((take (bytes) (prog1 (%get-uint v pos bytes) (incf pos bytes))))
               (let ((count (take 4)))
