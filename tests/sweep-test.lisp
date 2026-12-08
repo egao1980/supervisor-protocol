@@ -13,6 +13,9 @@
     (if (windows-p)
         (ok (null (os-process-pgid me)))
         (ok (typep (os-process-pgid me) '(integer 1))))
+    (ok (typep (os-process-rss me) '(integer 1)) "#4: resident memory in bytes")
+    (ok (> (os-process-rss me) (* 1024 1024)) "this SBCL holds more than 1 MiB")
+    (ok (typep (os-process-cpu-time me) '(real 0)) "#4: CPU time in seconds")
     (ok (equal (os-process-start me) (os-process-start-time (current-pid) :inspector inspector)))
     (ok (equal (os-process-start-time (current-pid) :inspector inspector)
                (os-process-start-time (current-pid) :inspector inspector))
@@ -26,6 +29,33 @@
   (check-inspector (make-cim-inspector))
   (let ((start (os-process-start (self-process (make-cim-inspector)))))
     (ok (= 21 (length start)) "yyyyMMddHHmmss.ffffff")))
+
+(deftest-parametrize parse-ps-cpu-time
+    ((text seconds)
+     ("0:00.00" 0) ("0:01.50" 3/2) ("1:02.25" 249/4) ("01:02:03" 3723)
+     ("2-01:00:00" 176400) ("12:34" 754) ("garbage" nil) ("" nil))
+  (ok (eql seconds (supervisor-protocol::%parse-ps-cpu-time text))
+      (format nil "~s → ~s" text seconds)))
+
+(deftest unit-resources-sums-live-process-units
+  (with-supervisor (sup)
+    (let* ((busy (start-unit sup :shell-job
+                                 :command (lisp-argv "(loop until (> (get-internal-run-time) (* 3/2 internal-time-units-per-second)))"
+                                                     "(write-line \"spun\")" "(finish-output)"
+                                                     "(sleep 60)")))
+           (thread (start-unit sup :subagent :function (cooperative-body))))
+      ;; Spins for 1.5 s of its own CPU time (not wall time: a loaded runner).
+      (loop repeat 600 until (search "spun" (unit-output busy)) do (sleep 0.1))
+      (let* ((table (unit-resources sup))
+             (r (gethash (unit-id busy) table)))
+        (ok (hash-table-p table))
+        (ok (equal 'equal (hash-table-test table)))
+        (ok r "the live process unit is sampled")
+        (ok (and r (typep (getf r :rss) '(integer 1))) "resident bytes")
+        (ok (and r (>= (getf r :cpu-time) 1)) (format nil "it spent CPU time: ~s" r))
+        (ok (null (gethash (unit-id thread) table)) "a thread unit has no process"))
+      (stop-unit busy)
+      (ok (null (gethash (unit-id busy) (unit-resources sup (list busy)))) "a finished unit is not sampled"))))
 
 (deftest os-process-liveness
   (ok (os-process-alive-p (current-pid)))
