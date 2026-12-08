@@ -1,5 +1,5 @@
 (defsystem "supervisor-protocol"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "Process supervisor for the cl-stack harness: units, scopes, caps, restarts, events, orphan sweep, rotated capped unit logs, manual restart and stdin close, confined units through compute-protocol, channel units (stdin and stdout to the caller, stderr to the log)"
   :author "egao1980"
   :license "MIT"
@@ -7,7 +7,7 @@
                (:version "process-backend-uiop" "0.3.1")
                (:version "compute-protocol" "0.3.0")
                (:version "cl-stack-pathlib" "0.9.0")
-               (:version "encoding-protocol" "0.2.0")
+               (:version "encoding-protocol" "0.8.0")
                (:version "compression-protocol" "0.9.0")
                "trivial-gray-streams"
                "bordeaux-threads"
@@ -37,7 +37,7 @@
   :license "MIT"
   :depends-on ((:version "supervisor-protocol" "0.5.0")
                (:version "cl-stack-pathlib" "0.9.0")
-               (:version "encoding-protocol" "0.2.0")
+               (:version "encoding-protocol" "0.8.0")
                (:version "compression-protocol" "0.9.0")
                "bordeaux-threads"
                "uiop")
