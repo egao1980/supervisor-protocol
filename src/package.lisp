@@ -266,6 +266,9 @@
    #:os-process-ppid
    #:os-process-pgid
    #:os-process-start
+   #:os-process-rss
+   #:os-process-cpu-time
+   #:unit-resources
    #:os-inspector
    #:ps-inspector
    #:cim-inspector

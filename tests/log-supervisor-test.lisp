@@ -224,3 +224,23 @@
           (ok (not (fourth result)) "not ended while running")))
       (stop-unit srv :grace 1)
       (ok (wait-until (lambda () (log-closed-p srv)))))))
+
+;;; #8: a launch that fails closes the unit's sink and leaves no log directory.
+
+(defun %unit-log-dirs (dir)
+  (let ((units (merge-pathnames "units/" (uiop:ensure-directory-pathname dir))))
+    (and (uiop:directory-exists-p units) (uiop:subdirectories units))))
+
+(deftest log-refused-launch-leaves-no-log
+  (with-logged-supervisor (sup dir)
+    (ok (signals (start-unit sup :shell-job :command '("/no/such/program-sp8"))
+                 'unit-start-error))
+    (ok (signals (start-unit sup :shell-job :executor (make-instance 'failing-executor))
+                 'unit-start-error))
+    (ok (null (%unit-log-dirs dir)) "no log directory for units that never ran")
+    (ok (null (supervisor-protocol::%log-entries sup)) "no log entry, so no open sink")
+    (let ((u (start-unit sup :shell-job :command (lisp-argv "(write-line \"fresh\")"))))
+      (ok (string= "shell-job-1" (unit-id u)))
+      (wait-unit u :timeout 30)
+      (ok (search "fresh" (unit-output u)))
+      (ok (= 1 (length (%unit-log-dirs dir))) "only the unit that ran has a log"))))

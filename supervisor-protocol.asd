@@ -1,5 +1,5 @@
 (defsystem "supervisor-protocol"
-  :version "0.5.0"
+  :version "0.6.0"
   :description "Process supervisor for the cl-stack harness: units, scopes, caps, restarts, events, orphan sweep, rotated capped unit logs, manual restart and stdin close, confined units through compute-protocol, channel units (stdin and stdout to the caller, stderr to the log)"
   :author "egao1980"
   :license "MIT"

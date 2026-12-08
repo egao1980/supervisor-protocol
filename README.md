@@ -19,7 +19,14 @@ character streams for the caller's client (e.g. `rpc-backend-stdio:make-stdio-rp
 :input input :output output`). Only stderr goes to the unit log; the supervisor still owns stop,
 tree kill, reap, state, exit codes, the unit file and the sweep. Channel units run once (`:restart
 :never`); `send-unit-input`, `close-unit-input` and `restart-unit` on one signal
-`channel-unit-error`. Brief:
+`channel-unit-error`.
+
+0.6.0:
+- `os-process-rss` (bytes) and `os-process-cpu-time` (seconds): both inspectors fill them in their one call (`ps … -o rss= -o time=`, CIM `WorkingSetSize`, `KernelModeTime + UserModeTime`).
+- `(unit-resources sup)` → an EQUAL table unit id → `(:cpu-time 2.02d0 :rss 42975232)`, summed over each live process unit's group (Unix) or tree (Windows). Threads and finished units are left out.
+- A refused launch (missing program, executor error) closes the unit's sink and deletes its log directory (#8).
+
+Brief:
 [cl-stack/docs/capabilities/supervisor.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/supervisor.md).
 
 ## License

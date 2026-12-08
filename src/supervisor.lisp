@@ -53,6 +53,18 @@
           always (loop for (hk hv) on have by #'cddr
                        thereis (and (eq hk k) (equal hv v))))))
 
+(defun %discard-unstarted-sink (unit)
+  "START-UNIT's launch failed (lock NOT held): close UNIT's sink; a log sink's directory
+goes too (its id is rolled back and the unit never ran). Never signals."
+  (let ((sink (unit-output-sink unit)))
+    (when sink
+      (setf (slot-value unit 'output-sink) nil)
+      (handler-case (sink-close sink) (error () nil))
+      (when (typep sink 'log-sink)
+        (let ((dir (log-sink-directory sink)))
+          (%forget-log dir)
+          (handler-case (pathlib:rmtree dir :missing-ok t) (error () nil)))))))
+
 (defun %sink-close-quietly (unit)
   (let ((sink (unit-output-sink unit)))
     (when sink
@@ -664,8 +676,9 @@ SCOPE-CLOSED. Shut-down supervisor → SUPERVISOR-CLOSED."
                       (setf (slot-value unit 'output-sink)
                             (funcall (supervisor-output-sink-factory sup) unit))
                       (%launch unit))
-                  (unit-start-error (e) (roll-back) (error e))
+                  (unit-start-error (e) (%discard-unstarted-sink unit) (roll-back) (error e))
                   (error (e)
+                    (%discard-unstarted-sink unit)
                     (roll-back)
                     (error 'unit-start-error :supervisor sup :kind kind :command command
                                              :cause e)))
