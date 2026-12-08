@@ -27,81 +27,22 @@
 (defun %utf8-continuation-p (b)
   (= (logand b #xC0) #x80))
 
+;;; Decoding is encoding-protocol's lenient UTF-8 decoder: each maximal
+;;; subpart of an ill-formed sequence becomes one U+FFFD (WHATWG).
+
+(declaim (inline %utf8-sequence-length %utf8-incomplete-tail %utf8-decode))
 (defun %utf8-sequence-length (v i end)
-  "Length of the valid UTF-8 sequence at I in V (below END), or 0 when the bytes
-there are not one (invalid, overlong, surrogate, beyond U+10FFFF, or cut by END)."
-  (declare (type %octets v) (type fixnum i end) (optimize speed))
-  (let ((b0 (aref v i)))
-    (flet ((cont (k lo hi)
-             (and (< (+ i k) end)
-                  (<= lo (aref v (+ i k)) hi))))
-      (cond ((< b0 #x80) 1)
-            ((< b0 #xC2) 0)
-            ((< b0 #xE0) (if (cont 1 #x80 #xBF) 2 0))
-            ((< b0 #xF0)
-             (if (and (cond ((= b0 #xE0) (cont 1 #xA0 #xBF))
-                            ((= b0 #xED) (cont 1 #x80 #x9F))
-                            (t (cont 1 #x80 #xBF)))
-                      (cont 2 #x80 #xBF))
-                 3 0))
-            ((< b0 #xF5)
-             (if (and (cond ((= b0 #xF0) (cont 1 #x90 #xBF))
-                            ((= b0 #xF4) (cont 1 #x80 #x8F))
-                            (t (cont 1 #x80 #xBF)))
-                      (cont 2 #x80 #xBF)
-                      (cont 3 #x80 #xBF))
-                 4 0))
-            (t 0)))))
+  "Length of the valid UTF-8 sequence at I in V (below END), or 0."
+  (stack-encoding:utf-8-sequence-length v i end))
 
 (defun %utf8-incomplete-tail (v start end)
   "Octets at the end of V [START, END) that begin a UTF-8 sequence END cuts short
 (0 to 3): they are carried to the stream's next write."
-  (declare (type %octets v) (type fixnum start end))
-  (loop for i of-type fixnum from (1- end) downto (max start (- end 3))
-        for b = (aref v i)
-        do (cond ((%utf8-continuation-p b))
-                 ((< b #xC2) (return 0))
-                 (t (let ((need (cond ((< b #xE0) 2) ((< b #xF0) 3) ((< b #xF5) 4) (t 0))))
-                      (return (if (and (> need (- end i))
-                                       ;; the bytes so far are a valid prefix
-                                       (let ((probe (make-array 4 :element-type '(unsigned-byte 8)
-                                                                  :initial-element #x80)))
-                                         ;; the smallest continuation the lead allows
-                                         (setf (aref probe 1) (case b (#xE0 #xA0) (#xF0 #x90) (t #x80)))
-                                         (replace probe v :start2 i :end2 end)
-                                         (= need (%utf8-sequence-length probe 0 4))))
-                                  (- end i)
-                                  0)))))
-        finally (return 0)))
+  (stack-encoding:utf-8-incomplete-tail-length v :start start :end end))
 
 (defun %utf8-decode (v start end)
-  "V [START, END) decoded as UTF-8; every byte that is not part of a valid
-sequence becomes U+FFFD."
-  (declare (type %octets v) (type fixnum start end) (optimize speed))
-  (let ((out (make-string (- end start)))
-        (n 0) (i start))
-    (declare (type fixnum n i))
-    (loop while (< i end)
-          do (let ((b (aref v i)))
-               (if (< b #x80)
-                   (progn (setf (schar out n) (code-char b)) (incf i))
-                   (let ((len (%utf8-sequence-length v i end)))
-                     (declare (type fixnum len))
-                     (setf (schar out n)
-                           (case len
-                             (2 (code-char (logior (ash (logand b #x1F) 6)
-                                                   (logand (aref v (+ i 1)) #x3F))))
-                             (3 (code-char (logior (ash (logand b #x0F) 12)
-                                                   (ash (logand (aref v (+ i 1)) #x3F) 6)
-                                                   (logand (aref v (+ i 2)) #x3F))))
-                             (4 (code-char (logior (ash (logand b #x07) 18)
-                                                   (ash (logand (aref v (+ i 1)) #x3F) 12)
-                                                   (ash (logand (aref v (+ i 2)) #x3F) 6)
-                                                   (logand (aref v (+ i 3)) #x3F))))
-                             (t (code-char #xFFFD))))
-                     (incf i (max len 1))))
-               (incf n)))
-    (if (= n (length out)) out (subseq out 0 n))))
+  "V [START, END) decoded as UTF-8; ill-formed bytes become U+FFFD."
+  (stack-encoding:decode-utf-8-lenient v :start start :end end))
 
 (defun %utf8-encode (string)
   "STRING as a fresh simple octet vector (UTF-8)."
@@ -113,9 +54,10 @@ sequence becomes U+FFFD."
 
 (defclass output-sink ()
   ((octet-lock :initform (bt2:make-lock :name "output-sink octets"))
-   (octet-carry :initform (cons nil nil)
-                :documentation "Incomplete UTF-8 tails kept by the default SINK-WRITE-OCTETS:
-(stdout-octets . stderr-octets)."))
+   (octet-decoders :initform (cons (stack-encoding:make-utf-8-decoder)
+                                   (stack-encoding:make-utf-8-decoder))
+                   :documentation "UTF-8 decoders of the default SINK-WRITE-OCTETS, one per
+stream: (stdout . stderr). Each holds a character cut by the end of a write."))
   (:documentation "Where a unit's output goes. Methods must be thread-safe."))
 
 (defgeneric sink-write (sink stream text)
@@ -137,23 +79,23 @@ with the text, so 0.1.0 sinks keep working. LOG-SINK stores the exact bytes."))
 (defmethod sink-write-octets ((sink output-sink) stream octets &key (start 0) end)
   (check-type stream (member :stdout :stderr))
   (let ((text
-          (multiple-value-bind (v s e) (%as-octets octets start (or end (length octets)))
-            (bt2:with-lock-held ((slot-value sink 'octet-lock))
-              (let* ((cell (slot-value sink 'octet-carry))
-                     (carry (if (eq stream :stdout) (car cell) (cdr cell))))
-                (when carry
-                  (let ((joined (make-array (+ (length carry) (- e s))
-                                            :element-type '(unsigned-byte 8))))
-                    (replace joined carry)
-                    (replace joined v :start1 (length carry) :start2 s :end2 e)
-                    (setf v joined s 0 e (length joined))))
-                (let* ((k (%utf8-incomplete-tail v s e))
-                       (new (and (plusp k) (subseq v (- e k) e))))
-                  (if (eq stream :stdout) (setf (car cell) new) (setf (cdr cell) new))
-                  (%utf8-decode v s (- e k))))))))
+          (bt2:with-lock-held ((slot-value sink 'octet-lock))
+            (let ((cell (slot-value sink 'octet-decoders)))
+              (stack-encoding:utf-8-decoder-feed (if (eq stream :stdout) (car cell) (cdr cell))
+                                                 octets :start start :end end)))))
     (when (plusp (length text))
       (sink-write sink stream text))
     nil))
+
+(defmethod sink-close :before ((sink output-sink))
+  ;; A character the last write cut short ends as one U+FFFD.
+  (loop for stream in '(:stdout :stderr)
+        for text = (bt2:with-lock-held ((slot-value sink 'octet-lock))
+                     (let ((cell (slot-value sink 'octet-decoders)))
+                       (stack-encoding:utf-8-decoder-finish
+                        (if (eq stream :stdout) (car cell) (cdr cell)))))
+        when (plusp (length text))
+          do (sink-write sink stream text)))
 
 (defgeneric sink-stats (sink)
   (:documentation "→ (values total-characters dropped-characters)."))
