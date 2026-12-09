@@ -1,7 +1,7 @@
 (defsystem "supervisor-protocol"
   :version "0.6.2"
   :description "Process supervisor for the cl-stack harness: units, scopes, caps, restarts, events, orphan sweep, rotated capped unit logs, manual restart and stdin close, confined units through compute-protocol, channel units (stdin and stdout to the caller, stderr to the log)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "process-protocol" "0.4.1")
                (:version "process-backend-uiop" "0.3.1")
@@ -33,7 +33,7 @@
 (defsystem "supervisor-protocol/search"
   :version "0.5.1"
   :description "H8c: incremental BM25 index and structured hits (errors, warnings, stack traces, test failures, exits) over supervisor unit logs"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "supervisor-protocol" "0.5.0")
                (:version "cl-stack-pathlib" "0.9.0")
