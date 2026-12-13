@@ -56,6 +56,34 @@
 (defmacro with-temp-dir ((var &rest keys) &body body)
   `(call-with-temp-dir (lambda (,var) ,@body) ,@keys))
 
+(defun tree-files (dir)
+  "Every file under DIR, at any depth."
+  (let ((out '()))
+    (uiop:collect-sub*directories dir t t
+                                  (lambda (d) (setf out (append (uiop:directory-files d) out))))
+    out))
+
+(defun file-holders (path)
+  "Windows: the processes holding PATH open (Restart Manager, fixtures/rm-holders.ps1),
+as text for a failure message. Elsewhere a note."
+  (if (windows-p)
+      (let ((ps1 (asdf:system-relative-pathname "supervisor-protocol/tests"
+                                                "tests/fixtures/rm-holders.ps1")))
+        (or (ignore-errors
+              (string-trim '(#\Space #\Tab #\Newline #\Return)
+                           (nth-value 1 (pp:run (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
+                                                      "-File" (uiop:native-namestring ps1)
+                                                      (uiop:native-namestring path))
+                                                :output :string :error-output :output))))
+            "holders: unknown"))
+      "holders: not checked off Windows"))
+
+(defun undeletable-files (dir)
+  "Delete every file under DIR once, no retry. → (path . holders) of each that failed."
+  (loop for f in (tree-files dir)
+        unless (ignore-errors (delete-file f) t)
+          collect (cons (namestring f) (file-holders f))))
+
 (defun units-dir-files (state-dir)
   (directory (merge-pathnames "*.unit" (unit-file-directory state-dir))))
 

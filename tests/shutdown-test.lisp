@@ -88,3 +88,36 @@
         (%quiet-shutdown sup)
         ;; the delayed watchers finish before the directory goes
         (sleep 1.5)))))
+
+(deftest shutdown-then-delete-the-state-directory
+  ;; supervisor-protocol#15 (cl-stack-code, Windows): a stopped :rpc unit's
+  ;; 00000001.seg could not be deleted right after SHUTDOWN-SUPERVISOR. Every
+  ;; file under the state directory deletes at once, no retry; on Windows a
+  ;; failure names the process holding the file.
+  (dotimes (round 3)
+    (with-temp-dir (dir)
+      (let* ((sup (make-supervisor :exit-hook nil :state-directory (merge-pathnames "units/" dir)))
+             (gate (list nil))
+             (units '()))
+        (unwind-protect
+             (let* ((scope (make-scope sup :agent "sub"))
+                    (sub (start-unit sup :subagent :owner scope
+                                     :function (lambda (u) (declare (ignore u))
+                                                 (write-line "sub") (finish-output)
+                                                 (loop until (car gate) do (sleep 0.02)))))
+                    (done (start-unit sup :shell-job :command (exit-argv 0)))
+                    (server (start-unit sup :rpc :command (echo-server-argv)))
+                    (chatty (start-unit sup :rpc :command (lisp-argv "(loop (write-line \"chatty\") (finish-output) (sleep 0.001))"))))
+               (setf units (list sub done server chatty))
+               (wait-unit done :timeout 20)
+               (wait-until (lambda () (log-closed-p done)) :timeout 10)
+               (wait-until (lambda () (let ((n (ignore-errors (log-last-line chatty)))) (and n (plusp n)))) :timeout 20)
+               (dolist (u units) (log-tail u 1))
+               (setf (car gate) t)
+               (%quiet-shutdown sup)
+               (ok (every #'log-closed-p units) (format nil "round ~d: every log is closed" round))
+               (let ((stuck (undeletable-files dir)))
+                 (ok (null stuck)
+                     (format nil "round ~d: every file deletes at once~@[; held: ~s~]" round stuck))))
+          (setf (car gate) t)
+          (%quiet-shutdown sup))))))
