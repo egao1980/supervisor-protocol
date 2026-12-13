@@ -85,7 +85,7 @@
                               :components ((:static-file "build.log")
                                            (:static-file "rove.log")
                                            (:static-file "pytest.log")
-                                           (:static-file "devserver.log")))))
+                                           (:static-file "devserver.log"))) (:static-file "rm-holders.ps1")))
                (:file "control-test")
                (:file "search-support")
                (:file "search-tokenizer-test")
