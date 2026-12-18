@@ -22,17 +22,14 @@
         (ok (equal (list job th) (supervisor-units sup)) "queries still answer")))))
 
 (deftest exit-hook-registration
-  (let ((sup (make-supervisor)))
-    (unwind-protect
-         (let ((hook (supervisor-exit-hook sup)))
-           (ok (functionp hook))
-           #+sbcl (ok (member hook sb-ext:*exit-hooks*))
-           (shutdown-supervisor sup)
-           #+sbcl (ok (not (member hook sb-ext:*exit-hooks*)) "removed on shutdown"))
-      (%quiet-shutdown sup)))
-  (let ((sup (make-supervisor :exit-hook nil)))
-    (ok (null (supervisor-exit-hook sup)))
-    (shutdown-supervisor sup)))
+  (with-supervisor (sup :exit-hook t)
+    (let ((hook (supervisor-exit-hook sup)))
+      (ok (functionp hook))
+      (ok (member hook (pp:exit-hooks)))
+      (shutdown-supervisor sup)
+      (ng (member hook (pp:exit-hooks)) "removed on shutdown")))
+  (with-supervisor (sup :exit-hook nil)
+    (ng (supervisor-exit-hook sup))))
 
 (deftest exit-hook-stops-units-when-the-image-exits
   ;; Claude Code: background shells survived the end of the session.
