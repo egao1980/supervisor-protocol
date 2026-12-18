@@ -374,37 +374,28 @@ cap-owner evicted): VERDICT :OK or :FULL."
                                     (when r (invoke-restart r))))))
       (shutdown-supervisor sup))))
 
-(defun %install-exit-hook (hook)
-  #+sbcl (push hook sb-ext:*exit-hooks*)
-  #-sbcl (uiop:register-image-exit-hook hook nil))
-
-(defun %remove-exit-hook (hook)
-  #+sbcl (setf sb-ext:*exit-hooks* (remove hook sb-ext:*exit-hooks*))
-  #-sbcl (setf uiop:*image-exit-hook* (remove hook uiop:*image-exit-hook*)))
-
 ;;; ------------------------------------------------------------------
 ;;; Supervisor lifecycle
 
 (defun make-supervisor (&key state-directory (sweep t) (exit-hook t) kind-caps owner-cap
-                             (grace +default-grace+) (force-grace +default-force-grace+)
-                             (event-capacity +default-event-capacity+)
-                             (output-sink-factory 'default-output-sink)
-                             (process-executor (make-process-executor))
-                             (thread-executor (make-thread-executor))
-                             compute-executor
-                             (log t)
-                             (log-segment-size +default-log-segment-size+)
-                             (log-segments +default-log-segments+)
-                             (log-total-cap +default-log-total-cap+)
-                             (log-max-record +default-log-max-record+)
-                             log-error-handler)
+                          (grace +default-grace+) (force-grace +default-force-grace+)
+                          (event-capacity +default-event-capacity+)
+                          (output-sink-factory 'default-output-sink)
+                          (process-executor (make-process-executor))
+                          (thread-executor (make-thread-executor))
+                          compute-executor
+                          (log t)
+                          (log-segment-size +default-log-segment-size+)
+                          (log-segments +default-log-segments+)
+                          (log-total-cap +default-log-total-cap+)
+                          (log-max-record +default-log-max-record+)
+                          log-error-handler)
   "A new supervisor with its root scope (kind :SUPERVISOR). With STATE-DIRECTORY
 (created if missing) process units get unit files, and with SWEEP the orphan
-sweep runs first (SUPERVISOR-SWEEP-REPORT). EXIT-HOOK registers a function that
-shuts the supervisor down when the image exits normally (SBCL
-SB-EXT:*EXIT-HOOKS*; elsewhere UIOP:REGISTER-IMAGE-EXIT-HOOK); on exit an
-unhandled STOP-TIMEOUT forces and STOP-FAILED abandons. KIND-CAPS: plist kind →
-limit. OWNER-CAP: limit per directly owning scope.
+sweep runs first (SUPERVISOR-SWEEP-REPORT). When EXIT-HOOK is true and the runtime
+supports exit hooks, register shutdown with PROCESS-PROTOCOL. On normal exit,
+an unhandled STOP-TIMEOUT forces and STOP-FAILED abandons.
+KIND-CAPS maps kinds to limits in a plist. OWNER-CAP limits each owning scope.
 H8b: with STATE-DIRECTORY and LOG, every unit's stdout / stderr goes to rotated
 segment files under <state-directory>/units/<supervisor-id>--<unit-id>/ (see
 DEFAULT-OUTPUT-SINK): LOG-SEGMENT-SIZE bytes × LOG-SEGMENTS per unit, LOG-MAX-RECORD
@@ -440,11 +431,10 @@ R4d-0: COMPUTE-EXECUTOR (a COMPUTE-EXECUTOR, or NIL) runs START-UNIT :CONFINEMEN
         (setf (slot-value sup 'sweep-report) (sweep-orphans dir))))
     (%start-dispatcher sup)
     (bt2:with-lock-held (*supervisors-lock*)
+      (when (and exit-hook (pp:exit-hooks-supported-p))
+        (setf (slot-value sup 'exit-hook)
+              (pp:add-exit-hook (%exit-hook-function sup))))
       (setf *supervisors* (append *supervisors* (list sup))))
-    (when exit-hook
-      (let ((hook (%exit-hook-function sup)))
-        (setf (slot-value sup 'exit-hook) hook)
-        (%install-exit-hook hook)))
     sup))
 
 (defun live-supervisors ()
@@ -481,7 +471,7 @@ START-UNIT / MAKE-SCOPE → SUPERVISOR-CLOSED; queries still answer. Idempotent.
     (ignore-errors (%retry-supervisor-log-deletes supervisor))
     (%stop-dispatcher supervisor)
     (let ((hook (supervisor-exit-hook supervisor)))
-      (when hook (%remove-exit-hook hook))))
+      (when hook (pp:remove-exit-hook hook))))
   nil)
 
 (defun supervisor-units (supervisor)

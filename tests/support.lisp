@@ -99,7 +99,7 @@ as text for a failure message. Elsewhere a note."
 
 (defmacro with-supervisor ((var &rest keys) &body body)
   "BODY with VAR a new supervisor (no exit hook unless KEYS say so), shut down after."
-  `(let ((,var (make-supervisor :exit-hook nil ,@keys)))
+  `(let ((,var (make-supervisor ,@keys :exit-hook nil)))
      (unwind-protect (progn ,@body)
        (%quiet-shutdown ,var))))
 

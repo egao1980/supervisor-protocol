@@ -1,9 +1,9 @@
 (defsystem "supervisor-protocol"
-  :version "0.6.2"
+  :version "0.6.3"
   :description "Process supervisor for the cl-stack harness: units, scopes, caps, restarts, events, orphan sweep, rotated capped unit logs, manual restart and stdin close, confined units through compute-protocol, channel units (stdin and stdout to the caller, stderr to the log)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "process-protocol" "0.4.1")
+  :depends-on ((:version "process-protocol" "0.8.0")
                (:version "process-backend-uiop" "0.3.1")
                (:version "compute-protocol" "0.3.0")
                (:version "cl-stack-pathlib" "0.9.0")
