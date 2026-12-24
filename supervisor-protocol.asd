@@ -53,7 +53,8 @@
 (defsystem "supervisor-protocol/tests"
   :depends-on ("supervisor-protocol" "supervisor-protocol/search" "process-protocol"
                (:version "rpc-backend-stdio" "0.3.2") "rpc-protocol"
-               "compute-protocol" "bordeaux-threads" "rove")
+               "compute-protocol" "bordeaux-threads"
+               (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
