@@ -28,6 +28,8 @@ tree kill, reap, state, exit codes, the unit file and the sweep. Channel units r
 
 0.6.2: process output is decoded with encoding-protocol 0.8.0's incremental UTF-8 decoder (#10). Each maximal subpart of bad bytes becomes one U+FFFD (WHATWG, Python `errors="replace"`), and closing a sink turns a character cut by the last write into one U+FFFD.
 
+0.6.4: `stop-unit`, `stop-units` and `close-scope` return after the logs of the units they stopped are written and closed, `end` record included (#25). `wait-unit` returns at the final state; the log may be closed a moment later.
+
 Brief:
 [cl-stack/docs/capabilities/supervisor.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/supervisor.md).
 

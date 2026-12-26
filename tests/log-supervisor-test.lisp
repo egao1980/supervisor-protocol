@@ -212,6 +212,41 @@
         (ok (equal '("from-a") (texts (log-read (first logs)))))
         (ok (wait-until (lambda () (every #'log-closed-p logs))))))))
 
+;;; #25: a unit is finished before its waiter closes its log. The waiter is slow
+;;; here, so a stop that does not see to the log itself returns too early.
+(defclass slow-closing-sink (log-sink) ())
+
+(defmethod sink-close :before ((sink slow-closing-sink))
+  (when (search "waiter" (bt2:thread-name (bt2:current-thread)))
+    (sleep 0.5)))
+
+(defun slow-closing-output-sink (unit)
+  (let ((sup (unit-supervisor unit)))
+    (make-log-sink (unit-log-pathname (supervisor-state-directory sup) (supervisor-id sup)
+                                      (unit-id unit))
+                   :class 'slow-closing-sink :unit unit)))
+
+(deftest log-is-complete-when-a-stop-returns
+  (with-logged-supervisor (sup dir :output-sink-factory 'slow-closing-output-sink)
+    (flet ((unit (&rest keys)
+             (apply #'start-unit sup :subagent :function (cooperative-body) keys))
+           (complete-p (unit)
+             (and (log-closed-p (unit-log unit))
+                  (= 1 (length (of-type :end (log-read unit :types t)))))))
+      (let* ((scope (make-scope sup :session "s"))
+             (scoped (list (unit :owner scope) (unit :owner scope)))
+             (alone (unit))
+             (labelled (unit :labels '(:which :labelled))))
+        (ok (= 2 (length (close-scope scope))))
+        (ok (every #'complete-p scoped) "close-scope")
+        (stop-unit alone)
+        (ok (complete-p alone) "stop-unit")
+        (stop-units sup :labels '(:which :labelled))
+        (ok (complete-p labelled) "stop-units")
+        ;; the waiter's own close comes later and adds nothing
+        (sleep 0.7)
+        (ok (every #'complete-p (list* alone labelled scoped)) "one end record each")))))
+
 (deftest log-follow-a-live-process-unit
   (with-logged-supervisor (sup dir)
     (let ((srv (start-unit sup :rpc :command (echo-server-argv))))

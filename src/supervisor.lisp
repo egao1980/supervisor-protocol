@@ -315,6 +315,12 @@ are cancelled. → the units it stopped (live or restart pending), in UNITS orde
               (abandon ()
                 :report "Mark the unit :KILLED and leave it (its unit file stays for the sweep)."
                 (%abandon sup u)))))))
+    ;; A unit is finished before its waiter closes its sink (outside the lock).
+    ;; Close it here too, so its log is complete when the stop returns (#25).
+    ;; Idempotent; the waiter's close is a no-op then.
+    (dolist (u live)
+      (unless (or (unit-live-p u) (slot-value u 'abandoned-p))
+        (%sink-close-quietly u)))
     stopped))
 
 (defun %evict-locked (sup unit)
