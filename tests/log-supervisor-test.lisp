@@ -212,6 +212,39 @@
         (ok (equal '("from-a") (texts (log-read (first logs)))))
         (ok (wait-until (lambda () (every #'log-closed-p logs))))))))
 
+;;; #27: a later session can tell whose log it reads.
+
+(defun %header-owner-of (log)
+  (getf (log-record-detail (first (log-read log :types '(:header) :limit 1))) :owner))
+
+(deftest log-header-names-the-owner
+  (with-logged-supervisor (sup dir)
+    (let* ((session (make-scope sup :session (format nil "s \"1\"~%é")))
+           (agent (make-scope sup :agent :explore :parent session))
+           (owned (start-unit sup :subagent :function (writer-body '("x")) :owner agent))
+           (rooted (start-unit sup :subagent :function (writer-body '("y")))))
+      (ok (eq :exited (wait-unit owned :timeout 10)))
+      (ok (eq :exited (wait-unit rooted :timeout 10)))
+      (ok (equal (list (format nil "s \"1\"~%é") "EXPLORE") (%header-owner-of owned))
+          "the scope path, names as strings")
+      (ok (null (%header-owner-of rooted)) "a unit of the root scope has none"))))
+
+(deftest log-header-owner-in-later-segments-and-stubs
+  (with-logged-supervisor (sup dir :log-segment-size 2048 :log-segments 3 :log-max-record 256
+                                   :log-total-cap 3000)
+    (let* ((agent (make-scope sup :agent "a"))
+           (long (make-scope sup :agent (make-string 2000 :initial-element #\n)))
+           (rotated (start-unit sup :subagent :owner agent
+                                :function (writer-body (numbered-lines "a-" 100 :pad 93))))
+           (unnamed (progn (wait-unit rotated :timeout 10)
+                      (start-unit sup :subagent :owner long
+                                  :function (writer-body (numbered-lines "b-" 26 :pad 93))))))
+      (ok (eq :exited (wait-unit unnamed :timeout 10)))
+      (ok (wait-until (lambda () (null (log-read rotated))) :timeout 5) "a stub is left")
+      (ok (equal '("a") (%header-owner-of rotated)) "the stub keeps the owner")
+      (ok (null (%header-owner-of unnamed)) "a path with no room in the segment is left out")
+      (ok (every (lambda (s) (<= (log-segment-bytes s) 2048)) (log-segments unnamed))))))
+
 ;;; #25: a unit is finished before its waiter closes its log. The waiter is slow
 ;;; here, so a stop that does not see to the log itself returns too early.
 (defclass slow-closing-sink (log-sink) ())

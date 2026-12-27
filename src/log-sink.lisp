@@ -409,6 +409,18 @@ holding only its header is never rotated)."
          (v (%meta-octets (funcall detail-fn line))))
     (%append-record sink (%type-char type nil) nil v 0 (length v) t nil)))
 
+(defun %header-owner (sink)
+  "(:OWNER names), the SCOPE-PATH of SINK's unit as strings, for the segment header;
+() for a unit of the root scope, a standalone sink, or a path longer than the
+room SEGMENT-SIZE has beyond its minimum."
+  (let* ((unit (log-sink-unit sink))
+         (path (and unit (mapcar #'princ-to-string (scope-path (unit-owner unit))))))
+    (when path
+      (let ((octets (%meta-octets path))
+            (room (- (log-sink-segment-size sink) (+ 512 (* 2 (log-sink-max-record sink))))))
+        (when (<= (%escaped-length octets 0 (length octets)) room)
+          (list :owner path))))))
+
 (defun %open-next-segment (sink)
   "Segment N+1 (with its index header and :HEADER record) becomes the newest."
   (let* ((n (1+ (slot-value sink 'seg-number)))
@@ -430,14 +442,15 @@ holding only its header is never rotated)."
       (%obuf-u64 ibuf first))
     (%append-meta sink :header
                   (lambda (line)
-                    (list :format +log-format+
-                          :supervisor-id (log-sink-supervisor-id sink)
-                          :unit-id (log-sink-unit-id sink)
-                          :kind (log-sink-kind sink)
-                          :segment n :first-line line
-                          :dropped-through (slot-value sink 'dropped-through)
-                          :dropped-records (slot-value sink 'dropped-records)
-                          :dropped-bytes (slot-value sink 'dropped-bytes))))))
+                    (append (list :format +log-format+
+                                  :supervisor-id (log-sink-supervisor-id sink)
+                                  :unit-id (log-sink-unit-id sink)
+                                  :kind (log-sink-kind sink)
+                                  :segment n :first-line line
+                                  :dropped-through (slot-value sink 'dropped-through)
+                                  :dropped-records (slot-value sink 'dropped-records)
+                                  :dropped-bytes (slot-value sink 'dropped-bytes))
+                            (%header-owner sink))))))
 
 (defun %delete-or-defer (sink path)
   (ignore-errors (pathlib:fs-unlink pathlib:*filesystem* path :missing-ok t))
