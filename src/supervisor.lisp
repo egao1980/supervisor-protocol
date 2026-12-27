@@ -950,11 +950,12 @@ the files changed."
       (multiple-value-bind (dr db) (%prefix-drops segs)
         (multiple-value-bind (seg-octets idx-octets)
             (%stub-octets line
-                          (list :format +log-format+
-                                :supervisor-id (getf h :supervisor-id) :unit-id (getf h :unit-id)
-                                :kind (getf h :kind) :segment number :first-line line
-                                :dropped-through (%dropped-through segs)
-                                :dropped-records dr :dropped-bytes db)
+                          (append (list :format +log-format+
+                                        :supervisor-id (getf h :supervisor-id) :unit-id (getf h :unit-id)
+                                        :kind (getf h :kind) :segment number :first-line line
+                                        :dropped-through (%dropped-through segs)
+                                        :dropped-records dr :dropped-bytes db)
+                                  (and (getf h :owner) (list :owner (getf h :owner))))
                           (list :segment (%rs-number j) :first-line a :last-line b
                                 :records (1+ (- b a)) :bytes (%segment-output-bytes j)
                                 :reason :total-cap)
