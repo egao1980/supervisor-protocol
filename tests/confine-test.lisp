@@ -34,7 +34,7 @@
     (uiop:split-string line :separator "|")))
 
 (defmacro with-area ((var) &body body)
-  `(with-temp-dir (,var :prefix "sup-r4d-area") ,@body))
+  `(with-temp-dir (,var) ,@body))
 
 (defmacro with-confined-supervisor ((sup &key (backend '(model-backend)) confinement) &body body)
   `(with-supervisor (,sup :compute-executor (make-compute-executor :compute-backend ,backend
