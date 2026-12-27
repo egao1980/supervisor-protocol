@@ -258,15 +258,17 @@ time at the first call plus the internal real time since."
 ;;; see it; handlers on ERROR never do, so an unhandled write error keeps going
 ;;; (memory-only) instead of unwinding.
 
-(defun %publish-log-error (unit action path cause)
+(defun %publish-log-error (unit action path cause &rest more)
+  "One :LOG-ERROR event of UNIT; PATH may be NIL. MORE: further detail keys."
   (let ((sup (unit-supervisor unit)))
     (when sup
       (%with-lock (sup)
         (let ((state (unit-state unit)))
           (%publish sup unit :log-error state state
-                    (list :action action
-                          :path (ignore-errors (uiop:native-namestring path))
-                          :message (or (ignore-errors (princ-to-string cause)) "?"))))))))
+                    (list* :action action
+                           :path (and path (ignore-errors (uiop:native-namestring path)))
+                           :message (or (ignore-errors (princ-to-string cause)) "?")
+                           more)))))))
 
 (defun %resolve-write-error (sink path cause)
   "Signal LOG-WRITE-ERROR for CAUSE with the restarts; → :RETRY, :MEMORY-ONLY or

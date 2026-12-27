@@ -45,16 +45,18 @@
 (defun %fresh-name (prefix)
   (format nil "~A-~36R" prefix (random (expt 36 8) (make-random-state t))))
 
-(defun call-with-temp-dir (fn &key (prefix "supervisor-protocol"))
+(deffixture temp-dir ()
+  "A fresh directory, deleted afterwards."
   (let ((dir (uiop:ensure-directory-pathname
-              (merge-pathnames (%fresh-name prefix) (uiop:temporary-directory)))))
+              (merge-pathnames (%fresh-name "supervisor-protocol") (uiop:temporary-directory)))))
     (ensure-directories-exist dir)
-    (unwind-protect (funcall fn dir)
-      (ignore-errors
-       (uiop:delete-directory-tree dir :validate t :if-does-not-exist :ignore)))))
+    (yield dir)
+    (ignore-errors
+      (uiop:delete-directory-tree dir :validate t :if-does-not-exist :ignore))))
 
-(defmacro with-temp-dir ((var &rest keys) &body body)
-  `(call-with-temp-dir (lambda (,var) ,@body) ,@keys))
+(defmacro with-temp-dir ((var) &body body)
+  "BODY with VAR a new TEMP-DIR."
+  `(with-fixture (,var temp-dir) ,@body))
 
 (defun tree-files (dir)
   "Every file under DIR, at any depth."
@@ -102,6 +104,12 @@ as text for a failure message. Elsewhere a note."
   `(let ((,var (make-supervisor ,@keys :exit-hook nil)))
      (unwind-protect (progn ,@body)
        (%quiet-shutdown ,var))))
+
+(deffixture plain-supervisor ()
+  "A supervisor without a state directory or an exit hook, shut down afterwards."
+  (let ((sup (make-supervisor :exit-hook nil)))
+    (yield sup)
+    (%quiet-shutdown sup)))
 
 ;;; child programs (this SBCL)
 

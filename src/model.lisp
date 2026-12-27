@@ -24,7 +24,9 @@ JSON-RPC, MCP or LSP server; stderr alone goes to the unit log.")
 :EVICTED the unit left the registry (FROM its final state, TO NIL);
 :LOG-ERROR (H8b) writing the unit's log failed (FROM and TO both the unit's state
 at that moment; detail :ACTION :MEMORY-ONLY | :RETRY | :ABORT-UNIT, :PATH the
-native namestring, :MESSAGE the cause's report).")
+native namestring, :MESSAGE the cause's report). :ACTION :DISCARD: the output sink
+of a process unit signalled an error; the rest of :STREAM (:STDOUT or :STDERR) is
+read and thrown away for this run (:PATH NIL).")
 
 (defparameter +scope-kinds+ '(:supervisor :session :agent :tool-source)
   "Known scope kinds. :SUPERVISOR is the root. Any other keyword is accepted.")
