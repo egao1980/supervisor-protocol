@@ -154,6 +154,19 @@ EXECUTOR-CHANNEL-STREAMS work). Unknown → NIL.")
   "The pump buffer, in octets. A line (LF included) that fits in it reaches the sink
 in one SINK-WRITE-OCTETS call unless the program paused in the middle of it.")
 
+(defun %pump-writer (sink which unit)
+  "→ a function (OCTETS END) handing a pump's octets to SINK as WHICH. The first ERROR
+of a (custom) sink publishes one :LOG-ERROR event of UNIT; what comes later on this
+stream is thrown away, so the pump reads on to EOF and the child never blocks on a full
+pipe (supervisor-protocol#30)."
+  (let ((broken nil))
+    (lambda (octets end)
+      (unless broken
+        (handler-case (sink-write-octets sink which octets :end end)
+          (error (e)
+            (setf broken t)
+            (when unit (%publish-log-error unit :discard nil e :stream which))))))))
+
 (defun %read-chunk (stream buf start)
   "Block for one octet, then take what is available without blocking, into BUF from
 START up to its end. → (values end more-p), END the fill, or NIL at EOF. MORE-P:
@@ -173,36 +186,34 @@ BUF filled up while more octets were still waiting."
                      (incf n)))
           (values n (and (= n size) (listen stream) t))))))
 
-(defun %pump (stream sink which &key (chunk +pump-chunk+))
+(defun %pump (stream sink which &key (chunk +pump-chunk+) unit)
   "Copy STREAM (octets) into SINK (as WHICH) until EOF, by SINK-WRITE-OCTETS, the
 bytes unchanged. What was available is handed on at once (so a prompt without an
 LF is visible), except when the buffer (CHUNK octets) filled up while more was
 waiting: then the octets after its last LF are kept and completed by the next
 read. A read size limit therefore never splits a line into two records, and the
 line numbers of a program's output depend on its bytes, not on read timing
-(supervisor-protocol#5). A full buffer without an LF is handed on whole."
+(supervisor-protocol#5). A full buffer without an LF is handed on whole. A sink
+error: see %PUMP-WRITER."
   (let ((buf (make-array chunk :element-type '(unsigned-byte 8)))
+        (hand-on (%pump-writer sink which unit))
         (fill 0))
-    (declare (type fixnum fill))
-    (flet ((hand-on (end)
-             ;; A broken custom sink must not take the pump into the debugger.
-             (handler-case (progn (sink-write-octets sink which buf :end end) t)
-               (error () nil))))
-      (loop
-        ;; The pipe went away (closed under us): the pump ends.
-        (multiple-value-bind (end more-p)
-            (handler-case (%read-chunk stream buf fill) (error () nil))
-          (unless end
-            (when (plusp fill) (hand-on fill))
-            (return))
-          (let ((lf (and more-p (position 10 buf :end end :from-end t))))
-            (cond (lf
-                   (unless (hand-on (1+ lf)) (return))
-                   (replace buf buf :start2 (1+ lf) :end2 end)
-                   (setf fill (- end (1+ lf))))
-                  (t
-                   (unless (hand-on end) (return))
-                   (setf fill 0)))))))))
+    (declare (type fixnum fill) (type function hand-on))
+    (loop
+      ;; The pipe went away (closed under us): the pump ends.
+      (multiple-value-bind (end more-p)
+          (handler-case (%read-chunk stream buf fill) (error () nil))
+        (unless end
+          (when (plusp fill) (funcall hand-on buf fill))
+          (return))
+        (let ((lf (and more-p (position 10 buf :end end :from-end t))))
+          (cond (lf
+                 (funcall hand-on buf (1+ lf))
+                 (replace buf buf :start2 (1+ lf) :end2 end)
+                 (setf fill (- end (1+ lf))))
+                (t
+                 (funcall hand-on buf end)
+                 (setf fill 0))))))))
 
 
 ;;; 0.5.0: channel units launch with character pipes (process-protocol has one
@@ -234,14 +245,14 @@ ending in an invalid byte is returned once more input (or EOF) arrives.")
                      (incf n)))
           (values n (and (= n size) (listen stream) t))))))
 
-(defun %pump-chars (stream sink which &key (chunk +pump-chunk+))
+(defun %pump-chars (stream sink which &key (chunk +pump-chunk+) unit)
   "%PUMP for a character STREAM: each piece reaches SINK-WRITE-OCTETS as UTF-8."
   (let ((buf (make-string chunk))
+        (writer (%pump-writer sink which unit))
         (fill 0))
-    (declare (type fixnum fill))
+    (declare (type fixnum fill) (type function writer))
     (flet ((hand-on (end)
-             (handler-case (progn (sink-write-octets sink which (%utf8-encode (subseq buf 0 end))) t)
-               (error () nil))))
+             (funcall writer (%utf8-encode (subseq buf 0 end)) nil)))
       (loop
         (multiple-value-bind (end more-p)
             (handler-case (%read-char-chunk stream buf fill) (error () nil))
@@ -250,11 +261,11 @@ ending in an invalid byte is returned once more input (or EOF) arrives.")
             (return))
           (let ((lf (and more-p (position #\Newline buf :end end :from-end t))))
             (cond (lf
-                   (unless (hand-on (1+ lf)) (return))
+                   (hand-on (1+ lf))
                    (replace buf buf :start2 (1+ lf) :end2 end)
                    (setf fill (- end (1+ lf))))
                   (t
-                   (unless (hand-on end) (return))
+                   (hand-on end)
                    (setf fill 0)))))))))
 
 (defun %start-pump (handle stream sink which unit)
@@ -263,8 +274,8 @@ ending in an invalid byte is returned once more input (or EOF) arrives.")
     (push (bt2:make-thread
            (lambda ()
              (unwind-protect (if (unit-channel-p unit)
-                                 (%pump-chars stream sink which)
-                                 (%pump stream sink which))
+                                 (%pump-chars stream sink which :unit unit)
+                                 (%pump stream sink which :unit unit))
                (bt2:with-lock-held (lock)
                  (decf pumps-left)
                  (bt2:condition-broadcast cv))))

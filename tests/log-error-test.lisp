@@ -134,3 +134,36 @@
         (ok (log-sink-memory-only-p s))
         (ok (search "unhandled" (sink-text s)))
         (ok (no-error-p (lambda () (sink-close s))) "close after memory-only: no error")))))
+
+;;; A custom sink that signals (#30): the pumps read on, the child is not blocked.
+(defclass refusing-sink (head-tail-buffer) ())
+
+(defmethod sink-write-octets ((sink refusing-sink) stream octets &key (start 0) end)
+  (declare (ignore stream octets start end))
+  (error "no room"))
+
+(defun %flood-argv (stream)
+  "A child printing 400 KB (more than a pipe holds) on STREAM, a form string."
+  (lisp-argv (format nil "(progn (dotimes (i 4000) (write-line (make-string 99 :initial-element #\\e) ~A)) (finish-output ~:*~A))"
+                     stream)))
+
+(defun %check-refused-flood (sup stream form &rest start-keys)
+  (let* ((col (make-collector sup))
+         (u (apply #'start-unit sup :shell-job :command (%flood-argv form) start-keys)))
+    (ok (eq :exited (wait-unit u :timeout 60)) "the child ends by itself")
+    (let ((errs (log-error-events (wait-collected col (lambda (es) (log-error-events es))))))
+      (ok (= 1 (length errs)) "reported once")
+      (let ((detail (event-detail (first errs))))
+        (ok (eq :discard (getf detail :action)))
+        (ok (eq stream (getf detail :stream)))
+        (ok (null (getf detail :path)))
+        (ok (string= "no room" (getf detail :message)))))))
+
+(deftest log-error-of-a-custom-sink-does-not-block-the-child
+  (with-supervisor (sup :output-sink-factory (lambda (unit)
+                                               (declare (ignore unit))
+                                               (make-instance 'refusing-sink)))
+    (testing "stdout of a process unit"
+      (%check-refused-flood sup :stdout "*standard-output*"))
+    (testing "stderr of a channel unit"
+      (%check-refused-flood sup :stderr "*error-output*" :stdio :channel))))
