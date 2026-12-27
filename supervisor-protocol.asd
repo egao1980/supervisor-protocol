@@ -78,6 +78,7 @@
                (:file "log-format-test")
                (:file "log-sink-test")
                (:file "log-reader-test")
+               (:file "log-partial-read-test")
                (:file "log-supervisor-test")
                (:file "log-error-test")
                (:file "report-test")

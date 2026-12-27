@@ -196,7 +196,8 @@ gone (crash recovery). A missing directory → ()."
   number path idx-path (size 0)
   (records #() :type simple-vector)
   (corrupt '())                        ; lines that invalid bytes came right before
-  torn-p header)
+  torn-p header
+  partial-p)                           ; read from an index entry on: no header, no index check
 
 (defun %segment-numbers (dir)
   "Numbers of the NNNNNNNN.seg files in DIR, ascending."
@@ -215,49 +216,94 @@ gone (crash recovery). A missing directory → ()."
   (handler-case (pathlib:fs-read-range pathlib:*filesystem* path start nil)
     (error () nil)))
 
-(defun %read-segment (dir number)
-  (let* ((path (%segment-pathname dir number "seg"))
-         (v (%read-octets path)))
-    (when v
-      (let ((records '()) (corrupt '()) (pending nil) (pos 0) (n (length v)) (last-line 0))
-        (loop while (< pos n)
-              do (let ((lf (position 10 v :start pos)))
-                   (unless lf (return))
-                   (let ((r (parse-log-record v :start pos :end (1+ lf))))
-                     (cond ((and r (> (log-record-line r) last-line))
-                            (setf (slot-value r 'segment) number
-                                  (slot-value r 'offset) pos
-                                  last-line (log-record-line r))
-                            (when pending (push last-line corrupt) (setf pending nil))
-                            (push r records))
-                           ((null r) (setf pending t))))
-                   (setf pos (1+ lf))))
-        (let ((recs (coerce (nreverse records) 'simple-vector)))
-          (make-%rseg :number number :path path
-                      :idx-path (%segment-pathname dir number "idx")
-                      :size n :records recs :corrupt corrupt
-                      :torn-p (or pending (< pos n))
-                      :header (and (plusp (length recs))
-                                   (eq :header (log-record-type (svref recs 0)))
-                                   (log-record-detail (svref recs 0)))))))))
+(defun %parse-segment (dir number v &optional (base 0))
+  "The segment whose octets from BASE on are V."
+  (let ((records '()) (corrupt '()) (pending nil) (pos 0) (n (length v)) (last-line 0))
+    (loop while (< pos n)
+          do (let ((lf (position 10 v :start pos)))
+               (unless lf (return))
+               (let ((r (parse-log-record v :start pos :end (1+ lf))))
+                 (cond ((and r (> (log-record-line r) last-line))
+                        (setf (slot-value r 'segment) number
+                              (slot-value r 'offset) (+ base pos)
+                              last-line (log-record-line r))
+                        (when pending (push last-line corrupt) (setf pending nil))
+                        (push r records))
+                       ((null r) (setf pending t))))
+               (setf pos (1+ lf))))
+    (let ((recs (coerce (nreverse records) 'simple-vector)))
+      (make-%rseg :number number :path (%segment-pathname dir number "seg")
+                  :idx-path (%segment-pathname dir number "idx")
+                  :size (+ base n) :records recs :corrupt corrupt
+                  :torn-p (or pending (< pos n))
+                  :header (and (plusp (length recs))
+                               (eq :header (log-record-type (svref recs 0)))
+                               (log-record-detail (svref recs 0)))
+                  :partial-p (plusp base)))))
+
+(defun %segment-first-record-line (seg)
+  (let ((records (%rs-records seg)))
+    (and (plusp (length records)) (log-record-line (svref records 0)))))
+
+(defun %index-seek (dir number start)
+  "→ (values offset line) of the last entry at or before START in segment NUMBER's index,
+or NIL: no usable index, or only the segment's own first line."
+  (let* ((v (%read-octets (%segment-pathname dir number "idx")))
+         (stride (%index-header-stride v)))
+    (when stride
+      (let* ((first (%u64 v 8))
+             (k (min (floor (- start first) stride)
+                     (1- (floor (- (length v) 16) 8)))))
+        (when (plusp k)
+          (values (%u64 v (+ 16 (* 8 k))) (+ first (* k stride))))))))
+
+(defun %read-segment (dir number &optional start)
+  "Segment NUMBER, or NIL when its file is gone. With START, only from the last index
+entry at or before line START; an index without one, or with one that does not point
+at its line, means the whole segment."
+  (multiple-value-bind (offset line) (and start (%index-seek dir number start))
+    (flet ((octets (from) (%read-octets (%segment-pathname dir number "seg") from)))
+      (or (when offset
+            (let* ((v (octets offset))
+                   (seg (and v (%parse-segment dir number v offset))))
+              (and seg (eql line (%segment-first-record-line seg)) seg)))
+          (let ((v (octets 0))) (and v (%parse-segment dir number v)))))))
 
 (defun %drops-in (seg)
   (loop for r across (%rs-records seg)
         when (eq :drop (log-record-type r)) collect (log-record-detail r)))
 
-(defun %scan-log (dir)
-  "The retained segments of DIR (%RSEGs, oldest first): segments numbered at or
-below the highest :DROPPED-THROUGH / :DROP :SEGMENT are ignored (logically dropped)."
-  (let* ((segs (loop for n in (%segment-numbers dir)
-                     for s = (%read-segment dir n)
-                     when s collect s))
-         (dropped (reduce #'max
-                          (loop for s in segs
-                                append (cons (or (getf (%rs-header s) :dropped-through) 0)
-                                             (mapcar (lambda (d) (or (getf d :segment) 0))
-                                                     (%drops-in s))))
-                          :initial-value 0)))
+(defun %without-dropped (segs)
+  "SEGS less the segments numbered at or below the highest :DROPPED-THROUGH / :DROP
+:SEGMENT in them (logically dropped)."
+  (let ((dropped (reduce #'max
+                         (loop for s in segs
+                               append (cons (or (getf (%rs-header s) :dropped-through) 0)
+                                            (mapcar (lambda (d) (or (getf d :segment) 0))
+                                                    (%drops-in s))))
+                         :initial-value 0)))
     (remove-if (lambda (s) (<= (%rs-number s) dropped)) segs)))
+
+(defun %scan-log (dir)
+  "The retained segments of DIR (%RSEGs, oldest first), all of them read."
+  (%without-dropped (loop for n in (%segment-numbers dir)
+                          for s = (%read-segment dir n)
+                          when s collect s)))
+
+(defun %scan-log-back (dir enough-p &optional start)
+  "The newest retained segments of DIR (oldest first), read from the newest back until
+ENOUGH-P, a function of the segments read so far, is true, or all are read. START: see
+%READ-SEGMENT. They tell what a full scan does about their own lines: a segment's
+header has the drops of everything before it. NIL when they cannot (a file went away
+meanwhile, or no header is readable): the caller scans everything."
+  (let ((segs '()))
+    (dolist (n (reverse (%segment-numbers dir)))
+      (let ((s (%read-segment dir n start)))
+        (unless s (return-from %scan-log-back nil))
+        (push s segs)
+        (when (funcall enough-p segs) (return))))
+    (and (or (null (rest segs)) (some #'%rs-header segs))
+         (%without-dropped segs))))
 
 (defun %segment-first-line (seg)
   (or (getf (%rs-header seg) :first-line)
@@ -323,19 +369,32 @@ first + k × stride (up to the first one that is missing)."
       +log-index-stride+))
 
 (defun %maintain-indexes (log segs)
-  "Rebuild missing or bad indexes, except the newest segment of an open log."
-  (when segs
-    (let* ((indexes (mapcar (lambda (s) (%read-octets (%rs-idx-path s))) segs))
-           (stride (%log-stride log segs indexes))
-           (newest (car (last segs)))
-           (open-p (not (%segment-closed-p newest))))
-      (loop for s in segs
-            for v in indexes
-            unless (or (and open-p (eq s newest)) (%index-valid-p s v))
-              do (%write-index s (or (%index-header-stride v) stride))))))
+  "Rebuild missing or bad indexes of the segments read whole, except the newest segment
+of an open log."
+  (let ((whole (remove-if #'%rs-partial-p segs)))
+    (when whole
+      (let* ((indexes (mapcar (lambda (s) (%read-octets (%rs-idx-path s))) whole))
+             (stride (%log-stride log segs indexes))
+             (newest (car (last segs)))
+             (open-p (not (%segment-closed-p newest))))
+        (loop for s in whole
+              for v in indexes
+              unless (or (and open-p (eq s newest)) (%index-valid-p s v))
+                do (%write-index s (or (%index-header-stride v) stride)))))))
 
-(defun %log-segs (log &key (maintain t))
-  (let ((segs (%scan-log (unit-log-directory log))))
+(defun %log-segs (log &key (maintain t) (start 1) enough-p)
+  "The retained segments of LOG, oldest first: all of them, or with START only what a
+read of the lines from START on needs, or with ENOUGH-P see %SCAN-LOG-BACK."
+  (let* ((dir (unit-log-directory log))
+         (segs (or (cond (enough-p (%scan-log-back dir enough-p))
+                         ((> start 1)
+                          ;; A record at or before START in the oldest one: every gap
+                          ;; that START is in, or that comes later, shows.
+                          (%scan-log-back dir (lambda (segs)
+                                                (let ((line (%segment-first-record-line (first segs))))
+                                                  (and line (<= line start))))
+                                          start)))
+                   (%scan-log dir))))
     (when maintain (%maintain-indexes log segs))
     segs))
 
@@ -437,13 +496,13 @@ headers' cumulative fields describe."
            (member (log-record-stream record) streams))))
 
 (defun %read-log (log &key (start 1) end (streams '(:stdout :stderr)) (types '(:output)) limit)
-  "→ (values records gaps next-line closed-p records-all)."
-  (let* ((segs (%log-segs log))
+  "→ (values records gaps next-line closed-p)."
+  (let* ((start (max 1 (or start 1)))
+         (segs (%log-segs log :start start))
          (all (%records-of segs))
          (gaps (%gaps segs all))
          (last-line (if all (log-record-line (car (last all))) 0))
          (closed (and segs (%segment-closed-p (car (last segs)))))
-         (start (max 1 (or start 1)))
          (out '()) (count 0) (stopped nil))
     (dolist (r all)
       (let ((line (log-record-line r)))
@@ -463,7 +522,7 @@ headers' cumulative fields describe."
            (touched (remove-if-not (lambda (g) (and (>= (log-gap-last-line g) start)
                                                     (or (null hi) (<= (log-gap-first-line g) hi))))
                                    gaps)))
-      (values out touched next closed all))))
+      (values out touched next closed))))
 
 ;;; ------------------------------------------------------------------
 ;;; The reader API
@@ -475,8 +534,21 @@ headers' cumulative fields describe."
 
 (defmethod log-tail ((log t) n &key (streams '(:stdout :stderr)))
   (check-type n (integer 0))
-  (multiple-value-bind (records gaps) (%read-log (unit-log log) :streams streams)
-    (let* ((count (length records))
+  (let* ((ul (unit-log log))
+         ;; Mostly the last N records are among the last lines; if not, read whole
+         ;; segments from the newest back.
+         (start (max 1 (- (log-last-line ul) (* 2 n) +log-index-stride+)))
+         (segs (%log-segs ul :start start)))
+    (flet ((selected (seg)
+             (count-if (lambda (r) (%selected-p r streams '(:output))) (%rs-records seg))))
+      (when (and (> start 1) (< (reduce #'+ segs :key #'selected) n))
+        (let ((found 0))
+          (setf segs (%log-segs ul :enough-p (lambda (segs)
+                                               (>= (incf found (selected (first segs))) n)))))))
+    (let* ((all (%records-of segs))
+           (gaps (%gaps segs all))
+           (records (remove-if-not (lambda (r) (%selected-p r streams '(:output))) all))
+           (count (length records))
            (kept (nthcdr (max 0 (- count n)) records)))
       (values kept
               (if (< count n)
@@ -535,11 +607,11 @@ headers' cumulative fields describe."
             (%log-segs ul))))
 
 (defmethod log-last-line ((log t))
-  (let ((all (nth-value 4 (%read-log (unit-log log)))))
+  (let ((all (%records-of (%log-segs (unit-log log) :start most-positive-fixnum))))
     (if all (log-record-line (car (last all))) 0)))
 
 (defmethod log-closed-p ((log t))
-  (let ((segs (%log-segs (unit-log log) :maintain nil)))
+  (let ((segs (%log-segs (unit-log log) :maintain nil :start most-positive-fixnum)))
     (and segs (%segment-closed-p (car (last segs))) t)))
 
 (defmethod rebuild-log-index ((log t) &key segment)
