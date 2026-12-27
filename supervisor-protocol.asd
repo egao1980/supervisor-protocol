@@ -9,6 +9,7 @@
                (:version "cl-stack-pathlib" "0.9.0")
                (:version "encoding-protocol" "0.8.0")
                (:version "compression-protocol" "0.9.0")
+               (:version "log-protocol" "0.4.0")
                "trivial-gray-streams"
                "bordeaux-threads"
                "uiop")
@@ -17,6 +18,7 @@
   :components ((:file "package")
                (:file "conditions")
                (:file "model")          ; constants, scopes, units, events, the supervisor class
+               (:file "report")         ; dropped failures as log-protocol warnings
                (:file "output")         ; output sinks: head + tail buffer, octet writes
                (:file "log-format")     ; H8b: segment record lines, CRC-32, escapes / base64
                (:file "log-sink")       ; H8b: rotated capped segment files + index, thread-unit streams
@@ -78,6 +80,7 @@
                (:file "log-reader-test")
                (:file "log-supervisor-test")
                (:file "log-error-test")
+               (:file "report-test")
                (:file "log-crash-test")
                (:file "pump-test")
                ;; H8c

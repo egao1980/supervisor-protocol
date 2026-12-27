@@ -59,17 +59,18 @@ goes too (its id is rolled back and the unit never ran). Never signals."
   (let ((sink (unit-output-sink unit)))
     (when sink
       (setf (slot-value unit 'output-sink) nil)
-      (handler-case (sink-close sink) (error () nil))
+      (%dropping-errors ("closing the output sink failed" unit) (sink-close sink))
       (when (typep sink 'log-sink)
         (let ((dir (log-sink-directory sink)))
           (%forget-log dir)
-          (handler-case (pathlib:rmtree dir :missing-ok t) (error () nil)))))))
+          (%dropping-errors ("deleting the log of a unit that never ran failed" unit)
+            (pathlib:rmtree dir :missing-ok t)))))))
 
 (defun %sink-close-quietly (unit)
   (let ((sink (unit-output-sink unit)))
     (when sink
       ;; A broken sink must not take the supervisor's own threads down.
-      (handler-case (sink-close sink) (error () nil)))))
+      (%dropping-errors ("closing the output sink failed" unit) (sink-close sink)))))
 
 (defun %after-finish (unit)
   "UNIT became finished (lock NOT held): drop its file (unless abandoned), close its sink."
@@ -81,8 +82,8 @@ goes too (its id is rolled back and the unit never ran). Never signals."
   (let ((handle (slot-value unit 'handle)))
     (when handle
       ;; A misbehaving custom executor: the escalation (force, stop-failed) still applies.
-      (handler-case (executor-stop (unit-executor unit) unit handle :force force)
-        (error () nil)))))
+      (%dropping-errors ("executor-stop failed" unit)
+        (executor-stop (unit-executor unit) unit handle :force force)))))
 
 (defun %end-refused-launch (unit handle)
   "UNIT's new launch HANDLE is not wanted: its scope or supervisor closed, or the unit
@@ -91,9 +92,9 @@ stopped by force and released here (a confined launch's private directory too). 
 caller deals with the sink."
   (let ((exec (unit-executor unit)))
     (%executor-started exec unit handle)
-    (handler-case (executor-stop exec unit handle :force t) (error () nil))
-    (handler-case (executor-wait exec unit handle :timeout 5) (error () nil))
-    (handler-case (executor-release exec unit handle) (error () nil))))
+    (%dropping-errors ("executor-stop failed" unit) (executor-stop exec unit handle :force t))
+    (%dropping-errors ("executor-wait failed" unit) (executor-wait exec unit handle :timeout 5))
+    (%dropping-errors ("executor-release failed" unit) (executor-release exec unit handle))))
 
 (defun %launch (unit)
   "Launch UNIT (lock NOT held). → (values handle pid pgid os-start). Errors propagate."
@@ -153,8 +154,7 @@ scheduled restart and go on waiting for the new launch."
           (handler-case (executor-wait exec unit handle)
             (error (e) (values t nil e nil)))
         (declare (ignore ended))
-        (handler-case (executor-release exec unit handle)
-          (error () nil))
+        (%dropping-errors ("executor-release failed" unit) (executor-release exec unit handle))
         (unless (%stale-p unit gen) (%delete-unit-file unit))
         (let ((delay nil) (finished nil))
           (%with-lock (sup)
@@ -994,7 +994,9 @@ next pass waits for some growth."
             (slot-value supervisor 'log-trigger-at)
             (if (> usage cap) (+ usage (max 4096 (floor cap 64))) cap)))))
 
-(defun %enforce-log-cap (supervisor)
+(defun %enforce-log-cap (supervisor failed)
+  "One cap pass (LOG-ENFORCING held). FAILED: a function of a condition and a unit id (or
+NIL), called for each log that could not give a segment up."
   (%retry-log-deferred supervisor)
   (let ((cap (supervisor-log-total-cap supervisor))
         (busy '()))
@@ -1022,7 +1024,9 @@ next pass waits for some growth."
                              (if (%le-finished entry)
                                  (%finished-step supervisor entry)
                                  (%log-sink-drop-for-cap (%le-sink entry)))
-                           (error () nil))
+                           (error (e)
+                             (funcall failed e (nth-value 1 (%log-ids (%le-directory entry))))
+                             nil))
                    (push entry busy)))))))
 
 (defun %log-cap-changed (sink)
@@ -1033,12 +1037,19 @@ next pass waits for some growth."
       (let ((*in-critical* t))
         (setf (slot-value sup 'log-enforce-pending) t)
         (loop while (slot-value sup 'log-enforce-pending)
-              do (if (bt2:acquire-lock (slot-value sup 'log-enforcing) :wait nil)
+              do (let ((failures '()))
+                   (flet ((failed (condition unit-id) (push (cons condition unit-id) failures)))
+                     (unless (bt2:acquire-lock (slot-value sup 'log-enforcing) :wait nil)
+                       (return))
                      (unwind-protect
                           (progn (setf (slot-value sup 'log-enforce-pending) nil)
-                                 (handler-case (%enforce-log-cap sup) (error () nil)))
-                       (bt2:release-lock (slot-value sup 'log-enforcing)))
-                     (return)))))))
+                            (handler-case (%enforce-log-cap sup #'failed)
+                              (error (e) (failed e nil))))
+                       (bt2:release-lock (slot-value sup 'log-enforcing))))
+                   ;; After the release: a log backend may write to one of these logs.
+                   (loop for (condition . unit-id) in (nreverse failures)
+                         do (%log-dropped "enforcing the total log cap failed" condition
+                                          :unit-id unit-id :supervisor sup))))))))
 
 (defun %find-live-log-sink (directory)
   "The open LOG-SINK of this image writing into DIRECTORY, or NIL."

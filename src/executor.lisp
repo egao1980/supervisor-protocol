@@ -165,7 +165,8 @@ pipe (supervisor-protocol#30)."
         (handler-case (sink-write-octets sink which octets :end end)
           (error (e)
             (setf broken t)
-            (when unit (%publish-log-error unit :discard nil e :stream which))))))))
+            (when unit (%publish-log-error unit :discard nil e :stream which))
+            (%log-dropped "output sink failed; the rest of the output is thrown away" e :unit unit)))))))
 
 (defun %read-chunk (stream buf start)
   "Block for one octet, then take what is available without blocking, into BUF from
@@ -450,6 +451,7 @@ most for it. → T when every close returned in time."
            (out (and sink (make-sink-output-stream sink :stdout)))
            (err (and sink (make-sink-output-stream sink :stderr)))
            (*standard-output* (or out *standard-output*))
+           (*outer-error-output* *error-output*)
            (*error-output* (or err *error-output*))
            (*current-unit* unit)
            (*current-scope* (unit-owner unit))
@@ -470,7 +472,7 @@ most for it. → T when every close returned in time."
         ;; Everything the body printed is in the sink before the final state is
         ;; published (the waiter publishes after DONE).
         (dolist (s (list out err))
-          (when s (handler-case (finish-output s) (error () nil))))
+          (when s (%dropping-errors ("writing the last output to the sink failed" unit) (finish-output s))))
         (bt2:with-lock-held (lock)
           (setf done t)
           (bt2:condition-broadcast cv))))))
