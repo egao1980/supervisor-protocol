@@ -109,10 +109,7 @@ CHANNEL-UNIT-ERROR (0.5.0)."
                                                                :cause failure))))
                  (refused
                   ;; Shut down while launching: the launch must not outlive it.
-                  (%executor-started exec unit handle)
-                  (%send-stop unit t)
-                  (handler-case (executor-wait exec unit handle :timeout 5) (error () nil))
-                  (handler-case (executor-release exec unit handle) (error () nil))
+                  (%end-refused-launch unit handle)
                   (%after-finish unit)
                   (error refused))
                  (t

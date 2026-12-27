@@ -84,6 +84,17 @@ goes too (its id is rolled back and the unit never ran). Never signals."
       (handler-case (executor-stop (unit-executor unit) unit handle :force force)
         (error () nil)))))
 
+(defun %end-refused-launch (unit handle)
+  "UNIT's new launch HANDLE is not wanted: its scope or supervisor closed, or the unit
+was abandoned, while it launched (lock NOT held). No waiter runs for it, so it is
+stopped by force and released here (a confined launch's private directory too). The
+caller deals with the sink."
+  (let ((exec (unit-executor unit)))
+    (%executor-started exec unit handle)
+    (handler-case (executor-stop exec unit handle :force t) (error () nil))
+    (handler-case (executor-wait exec unit handle :timeout 5) (error () nil))
+    (handler-case (executor-release exec unit handle) (error () nil))))
+
 (defun %launch (unit)
   "Launch UNIT (lock NOT held). → (values handle pid pgid os-start). Errors propagate."
   (let* ((exec (unit-executor unit))
@@ -221,10 +232,7 @@ attempt. → (values gen handle) of the new launch, or NIL when none happened."
                         (%broadcast sup))))
                 (when stale
                   ;; Abandoned while relaunching: the new launch must not linger.
-                  (handler-case (executor-stop exec unit handle :force t) (error () nil))
-                  ;; ... and is released (a confined launch's private directory too).
-                  (handler-case (executor-wait exec unit handle :timeout 5) (error () nil))
-                  (handler-case (executor-release exec unit handle) (error () nil))
+                  (%end-refused-launch unit handle)
                   (return nil))
                 (%executor-started exec unit handle)
                 (unwind-protect (write-unit-file unit)
@@ -694,11 +702,9 @@ SCOPE-CLOSED. Shut-down supervisor → SUPERVISOR-CLOSED."
                   ;; Closed while launching: the launch must not outlive the refusal.
                   (setf (slot-value unit 'stop-requested-p) t
                         (slot-value unit 'handle) handle)
-                  (%executor-started exec unit handle)
-                  (%send-stop unit t)
-                  ;; No waiter runs for it: release it here (as RESTART-UNIT does).
-                  (handler-case (executor-wait exec unit handle :timeout 5) (error () nil))
-                  (handler-case (executor-release exec unit handle) (error () nil))
+                  (%end-refused-launch unit handle)
+                  ;; Before the id is free again: the next unit with it needs a new log.
+                  (%discard-unstarted-sink unit)
                   (roll-back)
                   (if (eq refused :supervisor)
                       (error 'supervisor-closed :supervisor sup)

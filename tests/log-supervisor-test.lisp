@@ -312,3 +312,38 @@
       (wait-unit u :timeout 30)
       (ok (search "fresh" (unit-output u)))
       (ok (= 1 (length (%unit-log-dirs dir))) "only the unit that ran has a log"))))
+
+;;; Writes one line, then closes the unit's scope while the unit is launching (#29).
+(defclass closing-executor (executor) ((close-p :initform t :accessor closing-executor-close-p)))
+
+(defmethod executor-launch ((e closing-executor) unit)
+  (sink-write-octets (unit-output-sink unit) :stdout
+                     (utf8 (format nil "~:[fresh~;stale~] line~%" (closing-executor-close-p e))))
+  (when (closing-executor-close-p e) (close-scope (unit-owner unit)))
+  :handle)
+(defmethod executor-pid ((e closing-executor) handle) (declare (ignore handle)) nil)
+(defmethod executor-pgid ((e closing-executor) handle) (declare (ignore handle)) nil)
+(defmethod executor-stop ((e closing-executor) unit handle &key force)
+  (declare (ignore unit handle force))
+  t)
+(defmethod executor-wait ((e closing-executor) unit handle &key timeout)
+  (declare (ignore unit handle timeout))
+  (values t 0 nil nil))
+(defmethod executor-release ((e closing-executor) unit handle)
+  (declare (ignore unit handle))
+  nil)
+(defmethod executor-supports-p ((e closing-executor) capability)
+  (declare (ignore capability))
+  nil)
+
+(deftest log-scope-closed-while-launching-leaves-no-log
+  (with-logged-supervisor (sup dir)
+    (let ((exec (make-instance 'closing-executor))
+          (scope (make-scope sup :session "short")))
+      (ok (signals (start-unit sup :subagent :executor exec :owner scope) 'scope-closed))
+      (ok (null (find-unit-logs dir)) "its log directory is gone")
+      (setf (closing-executor-close-p exec) nil)
+      (let ((u (start-unit sup :subagent :executor exec)))
+        (ok (string= "subagent-1" (unit-id u)) "the id is used again")
+        (wait-unit u :timeout 10)
+        (ok (equal '("fresh line") (texts (log-read u))) "the unit reads back its own line")))))
