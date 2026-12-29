@@ -36,6 +36,8 @@ tree kill, reap, state, exit codes, the unit file and the sweep. Channel units r
 - Errors the supervisor survives (executor stop, wait or release, closing a sink, a failed total-cap pass) are warnings through [log-protocol](https://github.com/egao1980/log-protocol), with the supervisor id, the unit id and the condition (#32).
 - `start-unit` refused because its scope closed during the launch removes the unit's log; the next unit with that id starts with an empty one (#29).
 
+0.7.1: `current-pid` and `make-supervisor` work on Miser (`miser-sys:getpid`).
+
 Brief:
 [cl-stack/docs/capabilities/supervisor.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/supervisor.md).
 

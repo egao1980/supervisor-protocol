@@ -118,3 +118,15 @@
                      (format nil "round ~d: every file deletes at once~@[; held: ~s~]" round stuck))))
           (setf (car gate) t)
           (%quiet-shutdown sup))))))
+
+(deftest minimal-supervisor-constructs-and-shuts-down
+  (let ((sup (make-supervisor :sweep nil :exit-hook nil :log nil)))
+    (unwind-protect
+         (progn
+           (ok (stringp (supervisor-id sup)))
+           (ok (typep (supervisor-root-scope sup) 'scope))
+           (ok (not (supervisor-closed-p sup)))
+           (ok (null (shutdown-supervisor sup)))
+           (ok (supervisor-closed-p sup)))
+      (unless (supervisor-closed-p sup)
+        (%quiet-shutdown sup)))))
