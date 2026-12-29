@@ -22,7 +22,9 @@
    (sb-alien:extern-alien "GetCurrentProcessId" (function sb-alien:unsigned-long)))
   #+(and sbcl (not win32))
   (sb-unix:unix-getpid)
-  #-sbcl
+  #+miser
+  (miser-sys:getpid)
+  #-(or sbcl miser)
   (error 'supervisor-error :message "current-pid is not implemented on this Lisp"))
 
 (defclass os-process ()
